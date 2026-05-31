@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">romanceCar絶対取るマン</string>
+    <string name="accessibility_service_label">ロマンスカー自動予約</string>
+    <string name="accessibility_service_description">小田急アプリを自動操作してロマンスカーを予約します</string>
+</resources>
