@@ -8,6 +8,7 @@ fun ScreenState.displayName(): String = when (this) {
     ScreenState.SEAT_SEARCH_RESULT -> "空席照会"
     ScreenState.SEAT_SELECTION -> "座席選択"
     ScreenState.LOGIN_INITIAL -> "初回ログイン画面"
+    ScreenState.ACCOUNT_REGISTER_LOGIN -> "アカウント登録・ログイン画面"
     ScreenState.LOGIN_PAGE -> "ログイン画面"
     ScreenState.MAAS_LOGIN -> "MaaS Japan ログイン"
     ScreenState.LOGIN_CONFIRM -> "利用開始確認"
@@ -21,16 +22,19 @@ enum class ScreenState {
     ROMANCE_CAR_BOOKING,  // 画面2: 特急ロマンスカー予約・購入
     SEAT_SEARCH_RESULT,   // 画面3: 空席照会
     SEAT_SELECTION,       // 画面4: 座席選択
-    LOGIN_INITIAL,        // 再ログイン: 新規登録・ログインに進む
-    LOGIN_PAGE,           // 再ログイン: ログイン・新規登録
-    MAAS_LOGIN,           // 再ログイン: MaaS Japan アカウント選択
-    LOGIN_CONFIRM,        // 再ログイン: 利用開始確認
+    LOGIN_INITIAL,           // 再ログイン: 新規登録・ログインに進む
+    ACCOUNT_REGISTER_LOGIN,  // 再ログイン: アカウント登録・ログイン画面（登録・ログインボタン）
+    LOGIN_PAGE,              // 再ログイン: ログイン・新規登録
+    MAAS_LOGIN,              // 再ログイン: MaaS Japan アカウント選択
+    LOGIN_CONFIRM,           // 再ログイン: 利用開始確認
     UNKNOWN;
 
     companion object {
         fun detect(screenText: String): ScreenState = when {
             screenText.contains("いずれかのアカウントでログイン") -> MAAS_LOGIN
+            // 「利用開始」ありが利用開始確認画面、なしがアカウント登録・ログイン画面
             screenText.contains("アカウント登録・ログイン") && screenText.contains("利用開始") -> LOGIN_CONFIRM
+            screenText.contains("アカウント登録・ログイン") -> ACCOUNT_REGISTER_LOGIN
             screenText.contains("ログイン・新規登録") -> LOGIN_PAGE
             screenText.contains("新規登録・ログインに進む") ||
             screenText.contains("インストールしていただき、ありがとうございます") -> LOGIN_INITIAL

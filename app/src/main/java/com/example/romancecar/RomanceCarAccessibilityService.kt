@@ -128,25 +128,23 @@ class RomanceCarAccessibilityService : AccessibilityService() {
      * 広告モーダルの「黄色い丸に白いバツ」閉じるボタンを座標タップするためのフォールバック。
      * @param topRatio 画面の上から何割の範囲を対象にするか（0.0〜1.0）
      */
-    fun tapTopClickableImage(topRatio: Float = 0.4f): Boolean {
+    fun tapTopClickableImage(topRatio: Float = 0.4f, preferRight: Boolean = true): Boolean {
         val screenH = resources.displayMetrics.heightPixels
         val limitY = (screenH * topRatio).toInt()
         var best: Rect? = null
         windows?.forEach { window ->
             val root = window.root ?: return@forEach
             collectImageButtons(root, limitY) { rect ->
-                // より上・より右にあるものを優先（×は右上が多い）
+                // より上を優先。同じ高さなら preferRight に応じて左右どちらかを優先（×は右上、メニューは左上）
                 val cur = best
-                if (cur == null || rect.top < cur.top ||
-                    (rect.top == cur.top && rect.right > cur.right)
-                ) {
-                    best = rect
-                }
+                val better = cur == null || rect.top < cur.top ||
+                    (rect.top == cur.top && if (preferRight) rect.right > cur.right else rect.left < cur.left)
+                if (better) best = rect
             }
             root.recycle()
         }
         val target = best ?: return false
-        Log.d("AccessibilityService", "閉じるボタン候補を座標タップ: $target")
+        Log.d("AccessibilityService", "上部の画像ボタンを座標タップ(preferRight=$preferRight): $target")
         tap(target.exactCenterX(), target.exactCenterY())
         return true
     }

@@ -221,12 +221,18 @@ class AutomationEngine(private val context: Context) {
     // ログイン問題のハンドリング
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+    /**
+     * トップ画面で「ログインしてください」が表示された場合の再ログイン手順。
+     *   1. 強制終了 → 再起動 を最大3回（軽い対処。データは消さない）
+     *   2. 解決しなければ pm clear でデータ全消去 → 起動 → ログインからやり直し
+     */
     private suspend fun handleLoginRequired(): String {
-        AutomationStatus.update("ログイン要求検出 - Shizuku接続確認中...")
+        AutomationStatus.update("「ログインしてください」を検出 - 再ログイン手順を開始...")
         if (!ShizukuHelper.bindAndWait()) {
             throw Exception("Shizuku UserService に接続できません。Shizukuが起動中か確認してください")
         }
 
+        // 手順1: 強制終了 → 再起動（最大3回）
         repeat(MAX_FORCE_STOP_RETRY) { attempt ->
             AutomationStatus.update("強制終了リトライ ${attempt + 1}/$MAX_FORCE_STOP_RETRY")
             Log.d(TAG, "強制終了リトライ ${attempt + 1}/$MAX_FORCE_STOP_RETRY")
@@ -234,14 +240,26 @@ class AutomationEngine(private val context: Context) {
             delay(1000)
             launchTargetApp()
             delay(SCREEN_LOAD_MS)
-            dismissModalAdIfPresent()
 
-            if (detectState() != ScreenState.TOP_LOGIN_REQUIRED) {
-                return executeMainTask()
+            when (val state = waitForKnownState()) {
+                ScreenState.TOP_LOGGED_IN, ScreenState.ROMANCE_CAR_BOOKING -> {
+                    AutomationStatus.update("再起動でログイン状態が回復 - タスク実行へ")
+                    return executeMainTask()
+                }
+                ScreenState.TOP_LOGIN_REQUIRED -> {
+                    Log.d(TAG, "再起動後もログイン要求のまま (試行 ${attempt + 1})")
+                    // 次のリトライへ
+                }
+                ScreenState.LOGIN_INITIAL -> {
+                    // 想定外にデータが消えていた場合はそのままログインフローへ
+                    return performFullLogin()
+                }
+                else -> Log.d(TAG, "再起動後の画面: $state - リトライ継続")
             }
         }
 
-        AutomationStatus.update("強制終了で解決せず - pm clear を実行してデータを全消去します")
+        // 手順2: pm clear → 再ログイン
+        AutomationStatus.update("強制終了で解決せず - pm clear でデータを全消去して再ログインします")
         Log.d(TAG, "pm clear を実行してデータを全消去します")
         ShizukuHelper.clearAppData(TARGET_PACKAGE)
         delay(1000)
@@ -260,15 +278,38 @@ class AutomationEngine(private val context: Context) {
     private suspend fun performFullLogin(): String {
         handleLocationPermissionIfPresent()
 
-        // 初回画面: 新規登録・ログインに進む（画面0.1）
-        if (detectState() == ScreenState.LOGIN_INITIAL) {
-            AutomationStatus.update("初回ログイン画面 - 新規登録・ログインに進む...")
-            clickNode("新規登録・ログインに進む")
+        // 起動直後の画面で分岐（初回画面 or トップ画面）
+        when (detectState()) {
+            // 初回画面: 新規登録・ログインに進む → ログイン画面へ
+            ScreenState.LOGIN_INITIAL -> {
+                AutomationStatus.update("初回ログイン画面 - 新規登録・ログインに進む...")
+                clickNode("新規登録・ログインに進む")
+                delay(SCREEN_LOAD_MS)
+            }
+            // トップ画面（ログインしてください）: ハンバーガーメニュー → アカウント登録・ログイン
+            ScreenState.TOP_LOGIN_REQUIRED -> {
+                AutomationStatus.update("トップ画面 - ハンバーガーメニューを開く...")
+                if (!tapHamburgerMenu()) {
+                    throw Exception("ハンバーガーメニューが見つかりません")
+                }
+                delay(SCREEN_LOAD_MS)
+                AutomationStatus.update("アカウント登録・ログイン をタップ...")
+                clickNode("アカウント登録・ログイン")
+                delay(SCREEN_LOAD_MS)
+            }
+            else -> { /* 既にログイン画面以降の場合はそのまま進む */ }
+        }
+
+        // アカウント登録・ログイン画面: 登録・ログイン ボタン → ログイン画面へ
+        if (detectState() == ScreenState.ACCOUNT_REGISTER_LOGIN) {
+            AutomationStatus.update("アカウント登録・ログイン画面 - 登録・ログイン をタップ...")
+            clickNode("登録・ログイン")
             delay(SCREEN_LOAD_MS)
         }
 
         // ログイン画面: Google・Lineアカウントでログイン
         if (detectState() == ScreenState.LOGIN_PAGE) {
+            AutomationStatus.update("ログイン画面 - Google・Lineアカウントでログイン をタップ...")
             clickNode("Google・Lineアカウントでログイン", "Google・LINE", "Googleでログイン")
             delay(SCREEN_LOAD_MS)
         }
@@ -317,6 +358,29 @@ class AutomationEngine(private val context: Context) {
             }
         }
         throw Exception("予約画面へのボタンが見つかりません (確認候補: $candidates)")
+    }
+
+    /**
+     * 左上のハンバーガーメニューをタップする。
+     * テキスト/contentDescription → viewId → 左上の画像ボタン座標タップ の順でフォールバック。
+     */
+    private fun tapHamburgerMenu(): Boolean {
+        val svc = requireService()
+        val node = svc.findClickableNodeByText("メニュー")
+            ?: svc.findClickableNodeByText("ナビゲーションドロワーを開く")
+            ?: svc.findClickableNodeByText("ナビゲーション")
+            ?: svc.findClickableNodeByText("menu")
+            ?: svc.findClickableNodeByText("Menu")
+            ?: svc.findClickableNodeById("menu")
+            ?: svc.findClickableNodeById("hamburger")
+            ?: svc.findClickableNodeById("nav")
+            ?: svc.findClickableNodeById("drawer")
+        if (node != null) {
+            svc.clickNode(node)
+            return true
+        }
+        // フォールバック: 画面左上のテキスト無しクリック可能ノードを座標タップ
+        return svc.tapTopClickableImage(topRatio = 0.2f, preferRight = false)
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
